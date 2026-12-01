@@ -40,7 +40,6 @@ from .command_text import command_hint
 from .diagnostics import timed
 from .schema import DatabaseSchemaError, DataError, OpenResult, UserInfo
 from .subscription import (
-    UNSUBSCRIBED_MAX_BATCH,
     effective_threshold,
     short_role_names,
     subscription_label,
@@ -782,8 +781,7 @@ class Store:
                 continue
             unbound = token is None or (not token and token_state == "expired")
             inactive = task_status != "active" or task_run_id != rec_run_id
-            limit = effective_threshold(threshold or 10) if subscribed else UNSUBSCRIBED_MAX_BATCH
-            if unbound or inactive or bool(subscribed and roles) or qty >= limit:
+            if unbound or inactive or (subscribed and (roles or qty >= effective_threshold(threshold or 10))):
                 seen.add(acc_id)
                 ready.append(acc_id)
         return ready

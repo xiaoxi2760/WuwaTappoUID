@@ -84,7 +84,6 @@ from .statistics import CHINA, ChestStatistics, StatisticsPeriod
 from .subscription import (
     DEFAULT_THRESHOLD,
     MAX_SUBSCRIBE_ROLES,
-    UNSUBSCRIBED_MAX_BATCH,
     SubscriptionOptions,
     effective_threshold,
     parse_role_ids,
@@ -919,11 +918,7 @@ class Service:
         self.wake_notices()
         prefix = f"CUID {mask_cuid(account.cuid)}："
         if not enabled:
-            cap = UNSUBSCRIBED_MAX_BATCH
-            return (
-                f"{prefix}已关闭中途推送，改为任务续期或结束时汇总"
-                f"（单次累计满 {cap} 个自动汇总）；中断时仍补发已有结果。"
-            )
+            return f"{prefix}已关闭中途推送，改为任务续期或结束时汇总；中断时仍补发已有结果。"
         if role_names:
             return (
                 prefix
@@ -1123,7 +1118,7 @@ class Service:
         task = await Store.task(key)
         unbound = not account.token and account.token_state == "expired"
         roles = parse_role_ids(account.subscribe_roles) if account.subscribed else None
-        batch_limit = effective_threshold(account.subscribe_threshold) if account.subscribed else UNSUBSCRIBED_MAX_BATCH
+        batch_limit = effective_threshold(account.subscribe_threshold)
         role_label = short_role_names(account.subscribe_role_names) if roles is not None else ""
         role_prefix = f"{role_label} · " if role_label else ""
         for (run_id, subscription_id), records in grouped.items():
@@ -1140,13 +1135,10 @@ class Service:
                     await Store.save(*skipped)
                 records = matched
             send_rest = force or unbound or task is None or task.run_id != run_id or task.status != "active"
-            while records and (send_rest or len(records) >= batch_limit):
-                # 订阅按设定件数推送；未订阅在续期/结束时汇总，单次累计满 100 件也会自动切批汇总。
-                size = min(len(records), batch_limit)
+            while records and (send_rest or account.subscribed and len(records) >= batch_limit):
+                size = min(len(records), batch_limit) if account.subscribed else len(records)
                 batch, records = records[:size], records[size:]
-                auto_cap = not send_rest and not account.subscribed
-                effective_reason = reason or (f"累计满 {UNSUBSCRIBED_MAX_BATCH} 个自动汇总" if auto_cap else "")
-                head = f"{effective_reason} · " if effective_reason else ""
+                head = f"{reason} · " if reason else ""
                 stamp = date_text(batch[-1].created_at)
                 text = (
                     f"{role_prefix}本次 {len(batch)} 个 · 账号已解绑，未判定物品不标 NEW"
