@@ -9,7 +9,20 @@ from gsuid_core.utils.fonts.fonts import core_font
 from PIL import Image, ImageDraw, ImageFont
 
 from .render_cache import current_config
-from .render_common import BG, BROWN, SOFT, asset, background, draw_text, footer, paste_scaled, rounded_mask, s, shadow
+from .render_common import (
+    BG,
+    BROWN,
+    SOFT,
+    asset,
+    background,
+    draw_text,
+    ellipsize,
+    footer,
+    paste_scaled,
+    rounded_mask,
+    s,
+    shadow,
+)
 from .settings import chest_task_hours, max_click_increment
 
 # 图片与文字帮助共享指令和说明。
@@ -20,8 +33,8 @@ COMMANDS: list[tuple[str, str, str]] = [
     ("删除", "[编号/CUID]", "按编号删除绑定，本人任务一并停止"),
     ("切换", "[编号/CUID]", "按编号切换；省略参数切到下一个"),
     ("信息", "", "查看角色、点击、冷却和任务状态"),
-    ("背包", "[组合条件]", "分类、稀有度、角色、重复可组合；角色支持明确别名"),
-    ("图鉴", "[角色/配件/表情]", "不带参数查看全部，可指定分类"),
+    ("背包", "[组合条件]", "分类、稀有度、系列、角色、重复、收藏可组合"),
+    ("图鉴", "[组合条件]", "分类、稀有度、系列、角色、未收集可组合"),
     ("合成", "[模式] [分类]", "默认全部升阶，可限定同阶/品类；跳过收藏各留1件"),
     ("兑换", "CODE", "兑换当前账号的兑换码并展示背包变化"),
     ("次数", "", "查看累计、已消耗和可用点击"),
@@ -29,8 +42,8 @@ COMMANDS: list[tuple[str, str, str]] = [
     ("宝箱", "", "开启{task_hours}小时自动开箱，剩余≤1小时可续期"),
     ("开箱统计", "[今天/7天/30天/全部]", "默认7天，查看本插件开箱分布与掉落排名"),
     ("监测", "[角色名/关闭]", "按角色汇总开箱物品，每12小时低频汇报"),
-    ("订阅", "", "每满10次推送，中断或结束补发"),
-    ("取消订阅", "", "关闭每10次推送，改为任务结束汇总"),
+    ("订阅", "[N] [角色]", "默认每满10次推送，可设件数与角色筛选"),
+    ("取消订阅", "", "关闭中途推送，改为续期或结束汇总"),
     ("暂停", "", "暂停开箱和计时，恢复后继续"),
     ("恢复", "", "恢复登录态或暂停任务（重登会顶掉电脑端）"),
     ("停止", "", "结束任务并汇总，保留账号绑定"),
@@ -153,11 +166,9 @@ def render(prefix: str) -> Image.Image:
             row = []
             for name in names[start : start + 2]:
                 arg, detail = by_name[name]
-                width = COLUMN_W
-                available = s(width - ROW_PAD * 2 - ICON_W - TEXT_GAP)
-                lines = wrap(detail, details, available if width != COLUMN_W else detail_width)
+                lines = wrap(detail, details, detail_width)
                 height = ROW_PAD * 2 + 26 + 7 + DETAIL_STEP * len(lines)
-                row.append((name, arg, lines, width, height))
+                row.append((name, arg, lines, COLUMN_W, height))
             row_h = max(item[4] for item in row)
             rows.append((cursor, row, row_h))
             cursor += row_h + 12
@@ -192,7 +203,18 @@ def render(prefix: str) -> Image.Image:
                 text_x = x + ROW_PAD + ICON_W + TEXT_GAP
                 right = draw_text(draw, text_x, y + ROW_PAD, 26, prefix + name, 19, BROWN, rounded=False, weight=660)
                 if arg:
-                    draw_text(draw, right + 8, y + ROW_PAD + 4, 20, arg, 13, (181, 112, 73), rounded=False, weight=520)
+                    arg_limit = max(24.0, x + width - ROW_PAD - (right + 8))
+                    draw_text(
+                        draw,
+                        right + 8,
+                        y + ROW_PAD + 4,
+                        20,
+                        ellipsize(arg, 13, arg_limit),
+                        13,
+                        (181, 112, 73),
+                        rounded=False,
+                        weight=520,
+                    )
                 text_y = y + ROW_PAD + 26 + 7
                 for line in lines:
                     draw_text(draw, text_x, text_y, DETAIL_STEP, line, DETAIL_SIZE, SOFT, rounded=False, weight=430)

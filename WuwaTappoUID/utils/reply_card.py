@@ -38,7 +38,13 @@ PALE_GREEN = (231, 239, 216)
 LINE = (235, 214, 185)
 CREAM = (255, 250, 239)
 CHINA = timezone(timedelta(hours=8))
-PAUSE_LABELS = {"manual": "手动暂停", "auth": "登录态失效", "failure": "连续失败", "route": "通知路由失效"}
+PAUSE_LABELS = {
+    "manual": "手动暂停",
+    "auth": "登录态失效",
+    "clicks": "点击不足",
+    "failure": "连续失败",
+    "route": "通知路由失效",
+}
 
 
 @dataclass
@@ -49,7 +55,7 @@ class TaskSnapshot:
     expires_at: float
     paused_at: float | None
     successes: int
-    subscribed: bool
+    subscription_text: str
 
     def remaining(self, now: float) -> float:
         return self.expires_at - (self.paused_at if self.paused_at is not None else now)
@@ -124,10 +130,11 @@ def panel(canvas: Image.Image, x: float, y: float, width: float, height: float, 
     canvas.alpha_composite(layer, (s(x + 1), s(y + 1)))
 
 
-def pill(canvas: Image.Image, draw: ImageDraw.ImageDraw, x: float, y: float, value: str, active: bool = True) -> None:
+def pill(canvas: Image.Image, draw: ImageDraw.ImageDraw, x: float, y: float, value: str, active: bool = True) -> float:
     width = width_of(runs(value, 14)) / SCALE + 26
     draw.rounded_rectangle((s(x), s(y), s(x + width), s(y + 29)), s(14.5), fill=PALE_GREEN if active else LINE)
     text(draw, x + width / 2, y + 3, value, 14, GREEN if active else BROWN, line=23, align="center")
+    return x + width
 
 
 def rule(draw: ImageDraw.ImageDraw, x1: float, y1: float, x2: float, y2: float) -> None:
@@ -170,17 +177,26 @@ def render_account(
     cuid: str,
     domestic: int,
     task: TaskSnapshot | None,
-    subscribed: bool,
+    subscription_text: str,
     desktop_avatar: bytes | None,
 ) -> bytes:
     now = time.time()
     canvas, draw = base(profile, "账号信息", 757)
     panel(canvas, 36, 222, 828, 94)
+    drawn_avatar = False
     if desktop_avatar is not None:
-        with Image.open(io.BytesIO(desktop_avatar)) as opened, opened.convert("RGBA") as picture:
-            with picture.crop(picture.getbbox()) as cropped, fit(cropped, s(76), s(76)) as icon:
+        try:
+            with (
+                Image.open(io.BytesIO(desktop_avatar)) as opened,
+                opened.convert("RGBA") as picture,
+                picture.crop(picture.getbbox()) as cropped,
+                fit(cropped, s(76), s(76)) as icon,
+            ):
                 canvas.alpha_composite(icon, (s(60) + (s(76) - icon.width) // 2, s(231) + (s(76) - icon.height) // 2))
-    else:
+            drawn_avatar = True
+        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+            pass
+    if not drawn_avatar:
         text(draw, 98, 256, "头像暂不可用" if info.character is not None else "未设置", 13, SOFT, align="center")
     text(draw, 154, 249, info.display_name, 25, line=36, rounded=False, weight=700, limit=270)
     text(draw, 840, 245, f"CUID {cuid}", 18, align="right", limit=278)
@@ -202,8 +218,8 @@ def render_account(
     text(draw, 61, top + 13, "自动开箱", 16)
     state = task.state(now) if task is not None else "未开启"
     label = task.label(now) if task is not None else state
-    pill(canvas, draw, 158, top + 10, label, state == "运行中")
-    text(draw, 838, top + 15, "每满10次推送" if subscribed else "任务结束汇总", 14, SOFT, align="right")
+    pill_right = pill(canvas, draw, 158, top + 10, label, state == "运行中")
+    text(draw, 838, top + 15, subscription_text, 14, SOFT, align="right", limit=max(120, 838 - pill_right - 14))
     if task is not None and state in ("运行中", "已暂停"):
         text(draw, 61, top + 52, f"剩余 {duration(task.remaining(now))} · 本轮成功 {task.successes}个", 16, limit=494)
         deadline = "恢复后计算到期时间" if task.paused_at is not None else stamp(task.expires_at) + " 到期"
@@ -242,7 +258,7 @@ def render_task(profile: Header, task: TaskSnapshot) -> bytes:
     canvas, draw = base(profile, "宝箱任务", 600)
     panel(canvas, 36, 222, 828, 170)
     pill(canvas, draw, 62, 241, task.label(now), state == "运行中")
-    text(draw, 836, 245, "每满10次推送" if task.subscribed else "任务结束汇总", 15, SOFT, align="right")
+    text(draw, 836, 245, task.subscription_text, 15, SOFT, align="right", limit=560)
     text(draw, 63, 284, "剩余有效期" + (" · 已冻结" if paused else ""), 15, SOFT)
     text(draw, 60, 312, duration(task.remaining(now)), 40, line=57, limit=456)
     rule(draw, 556, 291, 556, 366)

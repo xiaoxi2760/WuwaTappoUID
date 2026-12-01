@@ -1,9 +1,11 @@
 """游戏接口的数据结构；缺失必要字段属于接口错误。"""
 
+import math
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
-from pydantic import BaseModel, Field, JsonValue
+from pydantic import BaseModel, Field, JsonValue, ValidationError
 
 from .command_text import command_hint
 
@@ -21,6 +23,8 @@ RENEW_WINDOW = 60 * 60
 AUTO_CLICKS = 10_000
 CHEST_CLICK_COST = 1_000
 CHEST_COOLDOWN = 30 * 60
+UPSTREAM_ALERT_SECONDS = 30 * 60
+INACTIVE_RETENTION_DAYS = 30
 SIDE_NAMES = {"left": "左", "right": "右"}
 Side = Literal["left", "right"]
 
@@ -69,7 +73,7 @@ class ApiError(WuwaError):
 
     @property
     def is_auth(self) -> bool:
-        return self.code in CODE_TOKEN_INVALID or self.code is None and self.http_status in (401, 403)
+        return self.code in CODE_TOKEN_INVALID or (self.code is None and self.http_status in (401, 403))
 
     @property
     def details(self) -> str:
@@ -82,6 +86,13 @@ class NetworkError(WuwaError):
     def __init__(self, message: str, details: str = ""):
         super().__init__(message)
         self.details = details or message
+
+
+class UpstreamUnavailableError(NetworkError):
+    """上游连续无响应进入短暂后台退避冷却，跳过本轮后台请求。"""
+
+    def __init__(self, details: str = ""):
+        super().__init__("库洛桌宠接口暂不可用，请稍后再试。", details or "官方接口处于退避冷却期")
 
 
 class MaintenanceError(WuwaError):
@@ -144,15 +155,23 @@ class SdkLogin(BaseModel):
 def token_expiry(value: int | float | str | None) -> float:
     if value is None or value == "":
         return 0
-    if isinstance(value, str) and not value.replace(".", "", 1).isdigit():
-        try:
-            stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError:
-            raise DataError("登录响应的 expire_time 格式无法识别。") from None
-        if stamp.tzinfo is None:
-            stamp = stamp.replace(tzinfo=timezone(timedelta(hours=8)))
-        return stamp.timestamp()
-    number = float(value)
+    if isinstance(value, bool):
+        raise DataError("登录响应的 expire_time 格式无法识别。")
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", stripped):
+            try:
+                stamp = datetime.fromisoformat(stripped.replace("Z", "+00:00"))
+            except ValueError:
+                raise DataError("登录响应的 expire_time 格式无法识别。") from None
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=timezone(timedelta(hours=8)))
+            return stamp.timestamp()
+        number = float(stripped)
+    else:
+        number = float(value)
+    if not math.isfinite(number) or number < 0:
+        raise DataError("登录响应的 expire_time 格式无法识别。")
     return number / 1000 if number >= 1_000_000_000_000 else number
 
 
@@ -209,10 +228,18 @@ class UserInfo(BaseModel):
             }
         )
 
-    def merge_saved(self, raw: str) -> "UserInfo":
+    @classmethod
+    def parse_saved(cls, raw: str) -> "UserInfo | None":
         if not raw:
-            return self
-        return self.merge_monotonic(UserInfo.model_validate_json(raw))
+            return None
+        try:
+            return cls.model_validate_json(raw)
+        except (ValidationError, ValueError):
+            return None
+
+    def merge_saved(self, raw: str) -> "UserInfo":
+        local = self.parse_saved(raw)
+        return self if local is None else self.merge_monotonic(local)
 
 
 class Item(BaseModel):
@@ -222,6 +249,8 @@ class Item(BaseModel):
     quantity: int = 1
     rarity: str | int | None = None
     role_id: str | int = 0
+    series_name: str | int = ""
+    series_id: str | int = ""
     is_collect: Literal[0, 1] = 0
 
 
